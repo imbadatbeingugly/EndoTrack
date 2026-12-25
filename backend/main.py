@@ -253,3 +253,59 @@ def serve_spa(full_path: str):
         "status": "online",
         "message": "EndoTrack Backend is live. Build the frontend (npm run build) to serve UI components."
     }
+    import csv
+import io
+from fastapi.responses import StreamingResponse
+
+@app.get("/api/admin/users")
+def list_all_users():
+    """Returns a list of every unique user_id and how many logs they have."""
+    try:
+        conn = sqlite3.connect(DB_FILE)
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT user_id, COUNT(*) as log_count
+            FROM symptom_logs
+            GROUP BY user_id
+            ORDER BY user_id ASC
+        """)
+        rows = cursor.fetchall()
+        conn.close()
+
+        users = [{"user_id": r[0], "log_count": r[1]} for r in rows]
+        return {"status": "success", "total_users": len(users), "users": users}
+    except Exception as err:
+        raise HTTPException(status_code=500, detail=f"Database error: {str(err)}")
+
+
+@app.get("/api/admin/export-csv")
+def export_all_data_csv():
+    """Downloads every participant's symptom logs as a CSV spreadsheet."""
+    try:
+        conn = sqlite3.connect(DB_FILE)
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT id, user_id, date, cycle_day, pain_level, primary_location, gi_distress, fatigue_level, notes, created_at
+            FROM symptom_logs
+            ORDER BY user_id ASC, date ASC
+        """)
+        rows = cursor.fetchall()
+        conn.close()
+
+        output = io.StringIO()
+        writer = csv.writer(output)
+        writer.writerow([
+            "id", "user_id", "date", "cycle_day", "pain_level",
+            "primary_location", "gi_distress", "fatigue_level", "notes", "created_at"
+        ])
+        writer.writerows(rows)
+        output.seek(0)
+
+        return StreamingResponse(
+            iter([output.getvalue()]),
+            media_type="text/csv",
+            headers={"Content-Disposition": "attachment; filename=endotrack_all_data.csv"}
+        )
+    except Exception as err:
+        raise HTTPException(status_code=500, detail=f"Export error: {str(err)}")
+
